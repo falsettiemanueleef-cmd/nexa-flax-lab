@@ -79,7 +79,8 @@ jobs:
           vulkaninfo --summary > evidence/vulkan.txt 2>&1
           export GTK_A11Y=none
           printf '%s\n' "$PROJECT" > evidence/selected-project.txt
-          dbus-run-session -- "$EDITOR" -std -vulkan -mute -play -project "$PROJECT" > evidence/flax-editor.log 2>&1 &
+          printf '%s\n' "-project=$PROJECT" > evidence/project-argument.txt
+          dbus-run-session -- "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -play > evidence/flax-editor.log 2>&1 &
 
           EDITOR_PID=$!
           for seconds in 20 40 60 60 60; do
@@ -91,15 +92,12 @@ jobs:
             fi
             xdotool search --onlyvisible --name . > evidence/windows.txt || true
             xwininfo -root -tree > evidence/window-tree.txt
-            PICKER="$(xdotool search --onlyvisible --name 'Select project to open in Editor' 2>/dev/null | head -1 || true)"
-            if [ -n "$PICKER" ]; then
-              echo "Project picker detected; selecting the known official sample" >> evidence/picker-actions.txt
-              xdotool windowfocus --sync "$PICKER"
-              xdotool key ctrl+l
-              sleep 1
-              xdotool type --clearmodifiers "$PROJECT"
-              xdotool key Return
-              sleep 5
+            if pgrep -x zenity >/dev/null; then
+              import -window root evidence/dialog-screen.png || true
+              ps -eo pid,comm,args | grep -E '[F]laxEditor|[z]enity' > evidence/dialog-processes.txt || true
+              tail -100 evidence/flax-editor.log
+              echo "Startup dialog still present; inspect diagnostics" >&2
+              exit 1
             fi
             import -window root "evidence/screen-$(date +%s).png"
           done
