@@ -77,9 +77,12 @@ jobs:
           for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
           xdpyinfo > evidence/display.txt
           vulkaninfo --summary > evidence/vulkan.txt 2>&1
-          dbus-run-session -- "$EDITOR" -project "$(dirname "$PROJECT")" -vulkan -std -mute -play > evidence/flax-editor.log 2>&1 &
+          export GTK_A11Y=none
+          printf '%s\n' "$PROJECT" > evidence/selected-project.txt
+          dbus-run-session -- "$EDITOR" -std -vulkan -mute -play -project "$PROJECT" > evidence/flax-editor.log 2>&1 &
+
           EDITOR_PID=$!
-          for seconds in 30 60 60; do
+          for seconds in 20 40 60 60 60; do
             sleep "$seconds"
             if ! kill -0 "$EDITOR_PID"; then
               import -window root evidence/exit-screen.png || true
@@ -87,11 +90,30 @@ jobs:
               exit 1
             fi
             xdotool search --onlyvisible --name . > evidence/windows.txt || true
+            xwininfo -root -tree > evidence/window-tree.txt
+            PICKER="$(xdotool search --onlyvisible --name 'Select project to open in Editor' 2>/dev/null | head -1 || true)"
+            if [ -n "$PICKER" ]; then
+              echo "Project picker detected; selecting the known official sample" >> evidence/picker-actions.txt
+              xdotool windowfocus --sync "$PICKER"
+              xdotool key ctrl+l
+              sleep 1
+              xdotool type --clearmodifiers "$PROJECT"
+              xdotool key Return
+              sleep 5
+            fi
             import -window root "evidence/screen-$(date +%s).png"
           done
           test -s evidence/windows.txt
           tail -100 evidence/flax-editor.log
-          echo "Editor survived 150 seconds; screenshots require visual inspection to establish rendering." >> "$GITHUB_STEP_SUMMARY"
+          if pgrep -x zenity >/dev/null; then
+            echo "Unresolved dialog; scene not verified" >&2
+            exit 1
+          fi
+          if ! grep -Ei 'Vulkan.*(device|adapter|GPU)|GPU.*Vulkan' evidence/flax-editor.log; then
+            echo "No renderer initialization evidence in stdout" >&2
+            exit 1
+          fi
+          echo "Renderer startup evidence found; scene screenshots still require visual inspection." >> "$GITHUB_STEP_SUMMARY"
       - name: Record Android toolchain availability
         if: always()
         run: |
