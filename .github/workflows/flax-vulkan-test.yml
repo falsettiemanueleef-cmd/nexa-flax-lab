@@ -45,14 +45,78 @@ jobs:
           git -C samples sparse-checkout set GraphicsFeaturesTour
           git -C samples lfs pull --include="GraphicsFeaturesTour/**"
           git -C samples rev-parse HEAD | tee evidence/sample-commit.txt
-          find samples/GraphicsFeaturesTour -name '*.flax-proj' -print | tee evidence/project-files.txt
+          git -C samples ls-tree -r --name-only HEAD GraphicsFeaturesTour | grep -E '\\.flaxproj
+          find samples/GraphicsFeaturesTour -name '*.flaxproj' -print | tee evidence/project-files.txt
           test -s evidence/project-files.txt
       - name: Run real Flax editor with Vulkan and capture screen
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p evidence
-          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flax-proj' -print -quit)"
+          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flaxproj' -print -quit)"
+          test -f "$PROJECT"
+          EDITOR="$PWD/engine/Binaries/Editor/Linux/Development/FlaxEditor"
+          chmod +x "$EDITOR"
+          if [ -f engine/Binaries/Tools/Flax.Build ]; then chmod +x engine/Binaries/Tools/Flax.Build; fi
+          ldd "$EDITOR" | tee evidence/editor-dependencies.txt
+          if grep -q 'not found' evidence/editor-dependencies.txt; then exit 1; fi
+          export DISPLAY=:99
+          export SDL_VIDEODRIVER=x11
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/flax-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          Xvfb "$DISPLAY" -screen 0 1280x720x24 -ac +extension GLX +render -noreset > evidence/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          EDITOR_PID=""
+          trap 'if [ -n "$EDITOR_PID" ]; then kill "$EDITOR_PID" 2>/dev/null || true; fi; kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
+          xdpyinfo > evidence/display.txt
+          vulkaninfo --summary > evidence/vulkan.txt 2>&1
+          "$EDITOR" -project "$(dirname "$PROJECT")" -vulkan -std -mute -play > evidence/flax-editor.log 2>&1 &
+          EDITOR_PID=$!
+          for seconds in 30 60 60; do
+            sleep "$seconds"
+            kill -0 "$EDITOR_PID" || { tail -100 evidence/flax-editor.log; exit 1; }
+            xdotool search --onlyvisible --name . > evidence/windows.txt || true
+            import -window root "evidence/screen-$(date +%s).png"
+          done
+          test -s evidence/windows.txt
+          tail -100 evidence/flax-editor.log
+          echo "Editor survived 150 seconds; screenshots require visual inspection to establish rendering." >> "$GITHUB_STEP_SUMMARY"
+      - name: Record Android toolchain availability
+        if: always()
+        run: |
+          mkdir -p evidence
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-unset}"
+            java -version
+            dotnet workload list
+            ls -d "${ANDROID_HOME:-/nonexistent}"/ndk/* 2>/dev/null || true
+            ls -d "${ANDROID_HOME:-/nonexistent}"/platforms/* 2>/dev/null || true
+          } > evidence/android-toolchain.txt 2>&1
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flax-vulkan-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Summarize scope
+        if: always()
+        run: |
+          echo "Official sample, not NEXA ARENA. Software Vulkan only; no mobile FPS or APK validated." >> "$GITHUB_STEP_SUMMARY"
+ | tee evidence/sample-project-tree.txt
+          find samples/GraphicsFeaturesTour -name '*.flaxproj' -print | tee evidence/project-files.txt
+          test -s evidence/project-files.txt
+      - name: Run real Flax editor with Vulkan and capture screen
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flaxproj' -print -quit)"
           test -f "$PROJECT"
           EDITOR="$PWD/engine/Binaries/Editor/Linux/Development/FlaxEditor"
           chmod +x "$EDITOR"
