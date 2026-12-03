@@ -21,8 +21,8 @@ jobs:
       - name: Install build dependencies and software Vulkan
         run: |
           sudo apt-get update
-          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick
-          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo; do command -v "$cmd"; done
+          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick zenity dbus-x11
+          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo zenity dbus-run-session; do command -v "$cmd"; done
           test -f /usr/include/glib-2.0/gio/gio.h
           pkg-config --cflags --libs gio-2.0
           dotnet --info
@@ -77,11 +77,15 @@ jobs:
           for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
           xdpyinfo > evidence/display.txt
           vulkaninfo --summary > evidence/vulkan.txt 2>&1
-          "$EDITOR" -project "$(dirname "$PROJECT")" -vulkan -std -mute -play > evidence/flax-editor.log 2>&1 &
+          dbus-run-session -- "$EDITOR" -project "$(dirname "$PROJECT")" -vulkan -std -mute -play > evidence/flax-editor.log 2>&1 &
           EDITOR_PID=$!
           for seconds in 30 60 60; do
             sleep "$seconds"
-            kill -0 "$EDITOR_PID" || { tail -100 evidence/flax-editor.log; exit 1; }
+            if ! kill -0 "$EDITOR_PID"; then
+              import -window root evidence/exit-screen.png || true
+              tail -100 evidence/flax-editor.log
+              exit 1
+            fi
             xdotool search --onlyvisible --name . > evidence/windows.txt || true
             import -window root "evidence/screen-$(date +%s).png"
           done
