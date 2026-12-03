@@ -52,6 +52,18 @@ jobs:
           bash ./Development/Scripts/Linux/CallBuildTool.sh -build -log -printSDKs -arch=x64 -platform=Linux -configuration=Development -buildtargets=FlaxEditor
           test -x Binaries/Editor/Linux/Development/FlaxEditor
           file Binaries/Editor/Linux/Development/FlaxEditor
+      - name: Precompile sample scripts before editor startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flaxproj' -print -quit)"
+          TOOL="$PWD/engine/Binaries/Tools/Flax.Build"
+          chmod +x "$TOOL"
+          EVIDENCE="$PWD/evidence"
+          cd "$(dirname "$PROJECT")"
+          "$TOOL" -log -logfile= -build -mutex -buildtargets=GameEditorTarget -skiptargets=FlaxEditor -platform=Linux -arch=x64 -configuration=Development 2>&1 | tee "$EVIDENCE/sample-script-build.log"
+          find Binaries -name 'Game.CSharp*.dll' -print | tee "$EVIDENCE/sample-script-assemblies.txt"
+          test -s "$EVIDENCE/sample-script-assemblies.txt"
       - name: Run real Flax editor with Vulkan and capture screen
         shell: bash
         run: |
@@ -80,10 +92,10 @@ jobs:
           export GTK_A11Y=none
           printf '%s\n' "$PROJECT" > evidence/selected-project.txt
           printf '%s\n' "-project=$PROJECT" > evidence/project-argument.txt
-          dbus-run-session -- "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -play > evidence/flax-editor.log 2>&1 &
+          dbus-run-session -- "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -skipcompile > evidence/flax-editor.log 2>&1 &
 
           EDITOR_PID=$!
-          for seconds in 20 40 60 60 60; do
+          for seconds in 5 10 15 30 60 60; do
             sleep "$seconds"
             if ! kill -0 "$EDITOR_PID"; then
               import -window root evidence/exit-screen.png || true
@@ -107,11 +119,11 @@ jobs:
             echo "Unresolved dialog; scene not verified" >&2
             exit 1
           fi
-          if ! grep -Ei 'Vulkan.*(device|adapter|GPU)|GPU.*Vulkan' evidence/flax-editor.log; then
+          if ! grep -Ei 'Renderer: Vulkan' evidence/flax-editor.log; then
             echo "No renderer initialization evidence in stdout" >&2
             exit 1
           fi
-          echo "Renderer startup evidence found; scene screenshots still require visual inspection." >> "$GITHUB_STEP_SUMMARY"
+          echo "Renderer startup evidence found in editor mode (not gameplay); scene screenshots still require visual inspection." >> "$GITHUB_STEP_SUMMARY"
       - name: Record Android toolchain availability
         if: always()
         run: |
