@@ -1,0 +1,43 @@
+name: Flax Linux feasibility probe
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/flax-engine-lab.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install build dependencies and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git-lfs clang lld lldb libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+          dotnet --info
+          df -h .
+          free -h
+          vulkaninfo --summary || echo 'Software Vulkan probe failed; headless build can still be attempted.'
+      - name: Fetch official Flax release
+        run: |
+          git lfs install
+          git clone --depth 1 --branch 1.13.7014.1 https://github.com/FlaxEngine/FlaxEngine.git engine
+          git -C engine submodule update --init --recursive --depth 1
+          git -C engine lfs pull
+          git -C engine rev-parse HEAD
+      - name: Build Linux editor
+        working-directory: engine
+        run: |
+          bash ./Development/Scripts/Linux/CallBuildTool.sh -build -log -printSDKs -arch=x64 -platform=Linux -configuration=Development -buildtargets=FlaxEditor
+          test -x Binaries/Editor/Linux/Development/FlaxEditor
+          file Binaries/Editor/Linux/Development/FlaxEditor
+      - name: Summarize
+        if: always()
+        run: |
+          echo 'This probe tests compilation only; it does not demonstrate graphics performance or generate an Android APK.' >> "$GITHUB_STEP_SUMMARY"
+          df -h .
