@@ -1,0 +1,37 @@
+name: Warrior combat stage
+on:
+  workflow_dispatch:
+  push:
+    branches: [work-flax-character-production]
+    paths: ['risultati/src/**', 'risultati/ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: warrior-stage-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  record:
+    if: github.ref == 'refs/heads/work-flax-character-production' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Linux capture dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth xdotool openbox zenity dbus-x11 ffmpeg git-lfs mesa-vulkan-drivers vulkan-tools libxcursor1 libxinerama1 libxi6 libxrandr2 clang lld
+      - name: Prepare engine, public model and project
+        run: bash risultati/ci/prepare.sh
+      - name: Launch Flax and record the combat stage
+        run: bash risultati/ci/capture.sh
+      - name: Upload recording and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: warrior-stage-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 3
+          if-no-files-found: warn
