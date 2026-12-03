@@ -21,8 +21,8 @@ jobs:
       - name: Install build dependencies and software Vulkan
         run: |
           sudo apt-get update
-          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick zenity dbus-x11 gdb openbox
-          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo zenity dbus-run-session; do command -v "$cmd"; done
+          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick zenity dbus-x11 gdb openbox ffmpeg
+          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo zenity dbus-run-session ffmpeg ffprobe; do command -v "$cmd"; done
           test -f /usr/include/glib-2.0/gio/gio.h
           pkg-config --cflags --libs gio-2.0
           dotnet --info
@@ -85,7 +85,16 @@ jobs:
           Xvfb "$DISPLAY" -screen 0 1280x720x24 -ac +extension GLX +render -noreset > evidence/xvfb.log 2>&1 &
           XVFB_PID=$!
           EDITOR_PID=""
-          trap 'if [ -n "$EDITOR_PID" ]; then kill "$EDITOR_PID" 2>/dev/null || true; fi; kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          CAPTURE_PID=""
+          cleanup() {
+            if [ -n "$CAPTURE_PID" ]; then
+              kill -INT "$CAPTURE_PID" 2>/dev/null || true
+              wait "$CAPTURE_PID" 2>/dev/null || true
+            fi
+            if [ -n "$EDITOR_PID" ]; then kill "$EDITOR_PID" 2>/dev/null || true; fi
+            kill "$XVFB_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
           xdpyinfo > evidence/display.txt
           vulkaninfo --summary > evidence/vulkan.txt 2>&1
@@ -97,7 +106,13 @@ jobs:
           cat /sys/fs/cgroup/memory.events > evidence/memory-events-before.txt 2>/dev/null || true
           printf '%s\n' "$PROJECT" > evidence/selected-project.txt
           printf '%s\n' "-project=$PROJECT" > evidence/project-argument.txt
-          dbus-run-session -- gdb -batch -ex "set pagination off" -ex run -ex "thread apply all bt" --args "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -skipcompile > evidence/flax-editor.log 2>&1 &
+          # Record the actual virtual display from startup, not generated imagery.
+          mkdir -p evidence/video
+          ffmpeg -nostdin -hide_banner -loglevel warning -y -f x11grab -framerate 12 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -crf 23 -pix_fmt yuv420p -g 120 -keyint_min 120 -sc_threshold 0 -f segment -segment_time 10 -reset_timestamps 1 -segment_format mp4 -segment_format_options movflags=+faststart evidence/video/capture-%02d.mp4 > evidence/video-capture.log 2>&1 &
+          CAPTURE_PID=$!
+          sleep 1
+          kill -0 "$CAPTURE_PID"
+          dbus-run-session -- "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -skipcompile -play > evidence/flax-editor.log 2>&1 &
 
           EDITOR_PID=$!
           for seconds in 1 2 3 5 10 20 30 60 60; do
@@ -106,7 +121,7 @@ jobs:
               import -window root evidence/exit-screen.png || true
               set +e
               wait "$EDITOR_PID"
-              echo "Debugger exit status: $?" | tee evidence/exit-status.txt
+              echo "Editor exit status: $?" | tee evidence/exit-status.txt
               cat /sys/fs/cgroup/memory.events > evidence/memory-events-after.txt 2>/dev/null
               free -h > evidence/memory-after.txt
               tail -150 evidence/flax-editor.log
@@ -135,7 +150,20 @@ jobs:
             echo "No renderer initialization evidence in stdout" >&2
             exit 1
           fi
-          echo "Renderer startup evidence found in editor mode (not gameplay); scene screenshots still require visual inspection." >> "$GITHUB_STEP_SUMMARY"
+          echo "Renderer startup evidence found; video must be inspected to confirm actual gameplay." >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate captured MP4 segments
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          : > evidence/video-index.txt
+          shopt -s nullglob
+          for clip in evidence/video/*.mp4; do
+            printf '%s: ' "$clip" >> evidence/video-index.txt
+            ffprobe -v error -show_entries format=duration,size -of csv=p=0 "$clip" >> evidence/video-index.txt 2>&1 || true
+          done
+          cat evidence/video-index.txt
+          echo "Captured video is raw screen evidence; scene visibility and ten seconds of actual gameplay require inspection." >> "$GITHUB_STEP_SUMMARY"
       - name: Record Android toolchain availability
         if: always()
         run: |
