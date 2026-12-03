@@ -1,0 +1,348 @@
+name: Arena native combat integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [work-flax-character-production]
+    paths:
+      - '.github/workflows/arena-native-combat.yml'
+concurrency:
+  group: arena-native-combat
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/work-flax-character-production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install build dependencies and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick zenity dbus-x11 gdb openbox ffmpeg
+          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo zenity dbus-run-session ffmpeg ffprobe; do command -v "$cmd"; done
+          test -f /usr/include/glib-2.0/gio/gio.h
+          pkg-config --cflags --libs gio-2.0
+          dotnet --info
+          df -h .
+          free -h
+          vulkaninfo --summary || echo 'Software Vulkan probe failed; headless build can still be attempted.'
+      - name: Fetch official Flax release
+        run: |
+          git lfs install
+          git clone --depth 1 --branch 1.13.7014.1 https://github.com/FlaxEngine/FlaxEngine.git engine
+          git -C engine submodule update --init --recursive --depth 1
+          git -C engine lfs pull
+          git -C engine rev-parse HEAD
+      - name: Fetch official graphics sample
+        run: |
+          mkdir -p evidence
+          GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --filter=blob:none --sparse https://github.com/FlaxEngine/FlaxSamples.git samples
+          git -C samples sparse-checkout set GraphicsFeaturesTour
+          git -C samples lfs pull --include="GraphicsFeaturesTour/**"
+          git -C samples rev-parse HEAD | tee evidence/sample-commit.txt
+          git -C samples ls-tree -r --name-only HEAD GraphicsFeaturesTour | grep -F '.flaxproj' | tee evidence/sample-project-tree.txt
+          find samples/GraphicsFeaturesTour -name '*.flaxproj' -print | tee evidence/project-files.txt
+          test -s evidence/project-files.txt
+      - name: Build Linux editor
+        working-directory: engine
+        run: |
+          bash ./Development/Scripts/Linux/CallBuildTool.sh -build -log -printSDKs -arch=x64 -platform=Linux -configuration=Development -buildtargets=FlaxEditor
+          test -x Binaries/Editor/Linux/Development/FlaxEditor
+          file Binaries/Editor/Linux/Development/FlaxEditor
+      - name: Acquire verified model and install native preview script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          timeout 180s npx --yes @patchgg/cli@2.1.0 assets add anymove:knight --to assets
+          echo '5b9423de432bd50be3e8dde47c969043af3b7d654bb045d4e7820015f8fb1ff3  assets/knight.glb' | sha256sum -c -
+          cp assets/CREDITS.md evidence/asset-credits.md
+          cp assets/LICENSES/CC0-1.0.txt evidence/asset-license.txt
+          export NEXA_CHARACTER_GLB="$PWD/assets/knight.glb"
+          export NEXA_CHARACTER_CONTENT="$PWD/samples/GraphicsFeaturesTour/Content/NexaCharacter"
+          echo "NEXA_CHARACTER_GLB=$NEXA_CHARACTER_GLB" >> "$GITHUB_ENV"
+          echo "NEXA_CHARACTER_CONTENT=$NEXA_CHARACTER_CONTENT" >> "$GITHUB_ENV"
+          cp combat-core/Combat.cs samples/GraphicsFeaturesTour/Source/Game/ArenaCombat.cs
+          cat > samples/GraphicsFeaturesTour/Source/Game/NexaCharacterProbe.cs <<'CS'
+          #if FLAX_EDITOR
+          using System;
+          using System.IO;
+          using System.Diagnostics;
+          using System.Collections.Generic;
+          using FlaxEngine;
+          using FlaxEngine.Tools;
+          using FlaxEditor;
+          using ArenaCombat;
+          using N2 = System.Numerics.Vector2;
+          using CInput = ArenaCombat.Input;
+          
+          public class NexaCharacterProbe : EditorPlugin
+          {
+              private SkinnedModel model;
+              private AnimationGraph[] graphs;
+              private AnimatedModel hero, enemy;
+              private Camera camera;
+              private Stopwatch clock;
+              private Combat combat;
+              private Fighter player, opponent;
+              private int last = -1, enemyLast = -1, tick;
+              private bool requested, started;
+              private double lastTime, accumulator;
+              private readonly Dictionary<int,CInput> commands = new();
+              private readonly string[] names = { "Idle", "Walk", "Run", "Attack", "Hit" };
+              public override void InitializeEditor()
+              {
+                  try
+                  {
+                      string src = Environment.GetEnvironmentVariable("NEXA_CHARACTER_GLB");
+                      string folder = Environment.GetEnvironmentVariable("NEXA_CHARACTER_CONTENT");
+                      Directory.CreateDirectory(folder);
+                      var opt = ModelTool.Options.Default;
+                      opt.Type = ModelTool.ModelType.SkinnedModel;
+                      string dest = Path.Combine(folder,"Knight.flax");
+                      if (FlaxEditor.Editor.Import(src,dest,opt)) throw new Exception("Skinned import failed");
+                      model = Content.Load<SkinnedModel>(dest);
+                      if (model == null || model.WaitForLoaded()) throw new Exception("Model load failed");
+                      int[] indices = {0,1,3,5,6};
+                      graphs = new AnimationGraph[indices.Length];
+                      for(int i=0;i<indices.Length;i++)
+                      {
+                          opt=ModelTool.Options.Default;
+                          opt.Type=ModelTool.ModelType.Animation;
+                          opt.ObjectIndex=indices[i];opt.SplitObjects=false;
+                          string clip=Path.Combine(folder,names[i]+".flax");
+                          if(FlaxEditor.Editor.Import(src,clip,opt)) throw new Exception("Animation import failed "+names[i]);
+                          var anim=Content.Load<Animation>(clip);
+                          if(anim==null||anim.WaitForLoaded())throw new Exception("Animation load failed "+names[i]);
+                          var g=Content.CreateVirtualAsset<AnimationGraph>();
+                          g.InitAsAnimation(model,anim,true,false);graphs[i]=g;
+                          FlaxEngine.Debug.Log("NEXA_IMPORTED "+names[i]);
+                      }
+                      FlaxEngine.Debug.Log("NEXA_MODELS_READY");
+                      Editor.EditorUpdate+=RequestPlay;
+                      Editor.PlayModeBegin+=StartStage;
+                      Scripting.Update+=Tick;
+                  }
+                  catch(Exception e){FlaxEngine.Debug.LogError("NEXA_PROBE_ERROR "+e);}
+              }
+              private void RequestPlay()
+              {
+                  if(requested||Editor.StateMachine.IsPlayMode||!Level.IsAnySceneLoaded||!Editor.StateMachine.CurrentState.CanEnterPlayMode)return;
+                  requested=true;
+                  FlaxEngine.Debug.Log("NEXA_REQUEST_PLAY");
+                  Editor.Simulation.RequestStartPlayScenes();
+              }
+              private void StartStage()
+              {
+                  if(started)return;
+                  try
+                  {
+                      combat=new Combat(18);
+                      player=new Fighter(1,0,new N2(0,-6));
+                      opponent=new Fighter(2,1,new N2(0,0)){HP=1000};
+                      combat.Fighters.Add(player);combat.Fighters.Add(opponent);
+                      hero=new AnimatedModel{Name="NEXA Hero calibration",SkinnedModel=model,AnimationGraph=graphs[0]};
+                      enemy=new AnimatedModel{Name="NEXA Enemy calibration",SkinnedModel=model,AnimationGraph=graphs[0]};
+                      Level.SpawnActor(hero);Level.SpawnActor(enemy);
+                      // Flax uses centimetres. Normalize imported height to 190 cm.
+                      var bounds=model.GetBox();
+                      float height=(float)(bounds.Maximum.Y-bounds.Minimum.Y);
+                      float scale=190f/Math.Max(.001f,height);
+                      hero.Scale=new Float3(scale);enemy.Scale=new Float3(scale);
+                      var light=new PointLight{Name="NEXA Key light",Position=new Vector3(300,10600,-400),Radius=1800,Brightness=6};
+                      Level.SpawnActor(light);
+                      camera=new Camera{Name="NEXA Combat camera",NearPlane=1,FieldOfView=50};
+                      Level.SpawnActor(camera);Camera.OverrideMainCamera=camera;
+                      clock=Stopwatch.StartNew();started=true;
+                      FlaxEngine.Debug.Log("NEXA_STAGE_STARTED scale="+scale);
+                  }
+                  catch(Exception e){FlaxEngine.Debug.LogError("NEXA_PROBE_ERROR "+e);}
+              }
+              private void Pose(AnimatedModel actor,Fighter f,ref int previous)
+              {
+                  int idx=f.State switch {Move.Walk=>2,Move.Dash=>2,Move.Attack1 or Move.Attack2 or Move.Attack3 or Move.Skill1 or Move.Skill2 or Move.Ultimate=>3,Move.Hit=>4,_=>0};
+                  actor.Position=new Vector3(f.Position.X*100,10000,f.Position.Y*100);
+                  actor.LookAt(actor.Position+new Vector3(f.Facing.X,0,f.Facing.Y));
+                  if(idx!=previous){actor.AnimationGraph=graphs[idx];actor.ResetAnimation();previous=idx;FlaxEngine.Debug.Log("NEXA_PLAY "+f.Id+" "+names[idx]);}
+              }
+              private void Tick()
+              {
+                  if(!started||!Editor.StateMachine.IsPlayMode)return;
+                  try{
+                      double t=clock.Elapsed.TotalSeconds;
+                      accumulator+=Math.Min(.25,t-lastTime);lastTime=t;
+                      while(accumulator>=Combat.Dt){
+                          accumulator-=Combat.Dt;tick++;
+                          // Scripted inputs exercise actual shared combat rules (not prerecorded movement).
+                          N2 delta=opponent.Position-player.Position;
+                          float dist=delta.Length();
+                          Command? press=null;
+                          if(tick==1) press=Command.Dash;
+                          else if(tick%108==0)press=Command.Skill1;
+                          else if(tick%157==0)press=Command.Skill2;
+                          else if(tick%239==0)press=Command.Ultimate;
+                          else if(tick%24==0&&dist<2.1f)press=Command.Attack;
+                          commands[1]=new CInput(dist>1.8f?Combat.Unit(delta):N2.Zero,Combat.Unit(delta),press,2);
+                          commands[2]=new CInput(N2.Zero,Combat.Unit(-delta),tick%98==0?Command.Attack:null,1);
+                          combat.Step(commands);
+                          foreach(var hit in combat.Impacts)FlaxEngine.Debug.Log("NEXA_DAMAGE "+hit.Source+" -> "+hit.Target+" "+hit.Damage+" "+hit.Move);
+                          if(player.HP<=0){player.HP=100;player.State=Move.Idle;player.Remaining=0;}
+                          if(opponent.HP<=0){opponent.HP=1000;opponent.State=Move.Idle;opponent.Remaining=0;}
+                      }
+                      Pose(hero,player,ref last);Pose(enemy,opponent,ref enemyLast);
+                      Vector3 center=(hero.Position+enemy.Position)*.5f+new Vector3(0,95,0);
+                      camera.Position=center+new Vector3(480,650,-780);
+                      camera.LookAt(center);Camera.OverrideMainCamera=camera;
+                  }catch(Exception e){FlaxEngine.Debug.LogError("NEXA_PROBE_ERROR "+e);Scripting.Update-=Tick;}
+              }
+              public override void DeinitializeEditor(){Editor.EditorUpdate-=RequestPlay;Editor.PlayModeBegin-=StartStage;Scripting.Update-=Tick;}
+          }
+          #endif
+          CS
+      - name: Precompile sample scripts before editor startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flaxproj' -print -quit)"
+          TOOL="$PWD/engine/Binaries/Tools/Flax.Build"
+          chmod +x "$TOOL"
+          EVIDENCE="$PWD/evidence"
+          cd "$(dirname "$PROJECT")"
+          "$TOOL" -log -logfile= -build -mutex -buildtargets=GameEditorTarget -skiptargets=FlaxEditor -platform=Linux -arch=x64 -configuration=Development 2>&1 | tee "$EVIDENCE/sample-script-build.log"
+          find Binaries -name 'Game.CSharp*.dll' -print | tee "$EVIDENCE/sample-script-assemblies.txt"
+          test -s "$EVIDENCE/sample-script-assemblies.txt"
+      - name: Run real Flax editor with Vulkan and capture screen
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          PROJECT="$(find "$PWD/samples/GraphicsFeaturesTour" -name '*.flaxproj' -print -quit)"
+          test -f "$PROJECT"
+          EDITOR="$PWD/engine/Binaries/Editor/Linux/Development/FlaxEditor"
+          chmod +x "$EDITOR"
+          if [ -f engine/Binaries/Tools/Flax.Build ]; then chmod +x engine/Binaries/Tools/Flax.Build; fi
+          ldd "$EDITOR" | tee evidence/editor-dependencies.txt
+          if grep -q 'not found' evidence/editor-dependencies.txt; then exit 1; fi
+          export DISPLAY=:99
+          export SDL_VIDEODRIVER=x11
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/flax-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          Xvfb "$DISPLAY" -screen 0 1280x720x24 -ac +extension GLX +render -noreset > evidence/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          EDITOR_PID=""
+          CAPTURE_PID=""
+          cleanup() {
+            if [ -n "$CAPTURE_PID" ]; then
+              kill -INT "$CAPTURE_PID" 2>/dev/null || true
+              wait "$CAPTURE_PID" 2>/dev/null || true
+            fi
+            if [ -n "$EDITOR_PID" ]; then kill "$EDITOR_PID" 2>/dev/null || true; fi
+            kill "$XVFB_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
+          xdpyinfo > evidence/display.txt
+          vulkaninfo --summary > evidence/vulkan.txt 2>&1
+          export GTK_A11Y=none
+          export LP_NUM_THREADS=2
+          openbox > evidence/window-manager.log 2>&1 &
+          sleep 2
+          free -h > evidence/memory-before.txt
+          cat /sys/fs/cgroup/memory.events > evidence/memory-events-before.txt 2>/dev/null || true
+          printf '%s\n' "$PROJECT" > evidence/selected-project.txt
+          printf '%s\n' "-project=$PROJECT" > evidence/project-argument.txt
+          # Record the actual virtual display from startup, not generated imagery.
+          mkdir -p evidence/video
+          ffmpeg -nostdin -hide_banner -loglevel warning -y -f x11grab -framerate 12 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -crf 23 -pix_fmt yuv420p -g 120 -keyint_min 120 -sc_threshold 0 -f segment -segment_time 10 -reset_timestamps 1 -segment_format mp4 -segment_format_options movflags=+faststart evidence/video/capture-%02d.mp4 > evidence/video-capture.log 2>&1 &
+          CAPTURE_PID=$!
+          sleep 1
+          kill -0 "$CAPTURE_PID"
+          dbus-run-session -- "$EDITOR" "-project=$PROJECT" -std -vulkan -mute -skipcompile > evidence/flax-editor.log 2>&1 &
+
+          EDITOR_PID=$!
+          for seconds in 1 2 3 5 10 20 30 60 60; do
+            sleep "$seconds"
+            if ! kill -0 "$EDITOR_PID"; then
+              import -window root evidence/exit-screen.png || true
+              set +e
+              wait "$EDITOR_PID"
+              echo "Editor exit status: $?" | tee evidence/exit-status.txt
+              cat /sys/fs/cgroup/memory.events > evidence/memory-events-after.txt 2>/dev/null
+              free -h > evidence/memory-after.txt
+              tail -150 evidence/flax-editor.log
+              exit 1
+            fi
+            xdotool search --onlyvisible --name . > evidence/windows.txt || true
+            xwininfo -root -tree > evidence/window-tree.txt
+            if pgrep -x zenity >/dev/null; then
+              import -window root evidence/dialog-screen.png || true
+              ps -eo pid,comm,args | grep -E '[F]laxEditor|[z]enity' > evidence/dialog-processes.txt || true
+              tail -100 evidence/flax-editor.log
+              echo "Startup dialog still present; inspect diagnostics" >&2
+              exit 1
+            fi
+            import -window root "evidence/screen-$(date +%s).png"
+          done
+          test -s evidence/windows.txt
+          pgrep -x FlaxEditor >/dev/null
+          if grep -Eq "Program received signal|exited with code|terminated with signal" evidence/flax-editor.log; then exit 1; fi
+          tail -100 evidence/flax-editor.log
+          grep -F NEXA_MODELS_READY evidence/flax-editor.log
+          grep -F NEXA_STAGE_STARTED evidence/flax-editor.log
+          grep -F NEXA_DAMAGE evidence/flax-editor.log
+          grep -F "NEXA_PLAY 1 Attack" evidence/flax-editor.log
+          if grep -F NEXA_PROBE_ERROR evidence/flax-editor.log; then exit 1; fi
+          if pgrep -x zenity >/dev/null; then
+            echo "Unresolved dialog; scene not verified" >&2
+            exit 1
+          fi
+          if ! grep -Ei 'Renderer: Vulkan' evidence/flax-editor.log; then
+            echo "No renderer initialization evidence in stdout" >&2
+            exit 1
+          fi
+          echo "Renderer startup evidence found; video must be inspected to confirm actual gameplay." >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate captured MP4 segments
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          : > evidence/video-index.txt
+          shopt -s nullglob
+          for clip in evidence/video/*.mp4; do
+            printf '%s: ' "$clip" >> evidence/video-index.txt
+            ffprobe -v error -show_entries format=duration,size -of csv=p=0 "$clip" >> evidence/video-index.txt 2>&1 || true
+          done
+          cat evidence/video-index.txt
+          echo "Captured video is raw screen evidence; scene visibility and ten seconds of actual gameplay require inspection." >> "$GITHUB_STEP_SUMMARY"
+      - name: Record Android toolchain availability
+        if: always()
+        run: |
+          mkdir -p evidence
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-unset}"
+            java -version
+            dotnet workload list
+            ls -d "${ANDROID_HOME:-/nonexistent}"/ndk/* 2>/dev/null || true
+            ls -d "${ANDROID_HOME:-/nonexistent}"/platforms/* 2>/dev/null || true
+          } > evidence/android-toolchain.txt 2>&1
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-native-combat-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Summarize scope
+        if: always()
+        run: |
+          echo "Scripted native combat integration with shared rules and public CC0 knight; not original NEXA art or final arena. No full-screen demo claim. Software Vulkan only; no mobile FPS or APK validated." >> "$GITHUB_STEP_SUMMARY"
