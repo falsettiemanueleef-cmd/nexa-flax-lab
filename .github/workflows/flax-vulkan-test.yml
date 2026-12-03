@@ -21,7 +21,8 @@ jobs:
       - name: Install build dependencies and software Vulkan
         run: |
           sudo apt-get update
-          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth xdotool imagemagick
+          sudo apt-get install -y git-lfs clang lld lldb libglib2.0-dev libx11-dev libxcursor-dev libxinerama-dev zlib1g-dev libcurl4-gnutls-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers vulkan-validationlayers libxrandr-dev libxi-dev libxext-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth x11-utils xdotool imagemagick
+          for cmd in Xvfb xdpyinfo xdotool import vulkaninfo; do command -v "$cmd"; done
           test -f /usr/include/glib-2.0/gio/gio.h
           pkg-config --cflags --libs gio-2.0
           dotnet --info
