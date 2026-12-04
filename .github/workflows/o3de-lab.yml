@@ -17,7 +17,7 @@ jobs:
           mkdir -p evidence
           { free -h; df -h; nproc; uname -a; lspci || true; } | tee evidence/resources.txt
           sudo apt-get update -qq
-          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build
+          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build openbox x11-utils ffmpeg dbus-x11
           vulkaninfo --summary > evidence/vulkan.txt 2>&1 || true
       - name: Resolve official pinned SDK package and checksum
         run: |
@@ -67,6 +67,10 @@ jobs:
           set -euo pipefail
           CLI=$(find /opt -type f -path '*/scripts/o3de.sh' -print -quit)
           test -n "$CLI"
+          ENGINE="$(dirname "$(dirname "$CLI")")"
+          test -f "$ENGINE/python/get_python.sh"
+          sudo bash "$ENGINE/python/get_python.sh" 2>&1 | tee evidence/python-setup.log
+          bash "$ENGINE/python/python.sh" --version | tee evidence/python-version.txt
           bash "$CLI" register --this-engine
           bash "$CLI" create-project --project-path "$PWD/ArenaProbe" --project-name ArenaProbe
           test -s ArenaProbe/project.json
@@ -76,6 +80,38 @@ jobs:
           ldd "$EDITOR" | tee evidence/editor-dependencies.txt
           ! grep -q 'not found' evidence/editor-dependencies.txt
           echo "SDK installed and project created; no render verified" | tee evidence/status.txt
+          echo "O3DE_EDITOR=$EDITOR" >> "$GITHUB_ENV"
+      - name: Launch native editor with Vulkan and capture actual display
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DISPLAY=:99 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2
+          Xvfb "$DISPLAY" -screen 0 1280x720x24 -ac +extension GLX +render -noreset > evidence/xvfb.log 2>&1 &
+          xv=$!
+          ed=""
+          rec=""
+          cleanup() {
+            if [ -n "$rec" ]; then kill -INT "$rec" 2>/dev/null || true; wait "$rec" 2>/dev/null || true; fi
+            if [ -n "$ed" ]; then kill "$ed" 2>/dev/null || true; fi
+            kill "$xv" 2>/dev/null || true
+            find ArenaProbe -type f -iname "*.log" -exec cp --parents {} evidence/ \\; || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
+          xdpyinfo > evidence/display.txt
+          openbox > evidence/window-manager.log 2>&1 &
+          vulkaninfo --summary > evidence/vulkan-display.txt 2>&1
+          ffmpeg -nostdin -y -f x11grab -framerate 10 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p -movflags +faststart evidence/editor-probe.mp4 > evidence/capture.log 2>&1 &
+          rec=$!
+          "$O3DE_EDITOR" --project-path "$PWD/ArenaProbe" -rhi=vulkan > evidence/editor-stdout.log 2>&1 &
+          ed=$!
+          for i in $(seq 1 12); do
+            sleep 10
+            if ! kill -0 "$ed" 2>/dev/null; then tail -100 evidence/editor-stdout.log; exit 1; fi
+            xwininfo -root -tree > evidence/windows.txt
+          done
+          tail -100 evidence/editor-stdout.log
+          echo "Editor process survived 120 seconds; inspect video and logs. Not a game demo." | tee evidence/render-probe.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
