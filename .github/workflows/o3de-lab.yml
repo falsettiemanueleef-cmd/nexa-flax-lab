@@ -1,0 +1,84 @@
+name: O3DE SDK and project smoke test
+on:
+  push:
+    branches: [lab-o3de]
+    paths: ['.github/workflows/o3de-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: github.ref == 'refs/heads/lab-o3de' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Record actual runner resources
+        run: |
+          mkdir -p evidence
+          { free -h; df -h; nproc; uname -a; lspci || true; } | tee evidence/resources.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build
+          vulkaninfo --summary > evidence/vulkan.txt 2>&1 || true
+      - name: Resolve official pinned SDK package and checksum
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://o3debinaries.org/download/linux.html -o evidence/download-page.html
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlparse
+          import pathlib
+          class Links(HTMLParser):
+              def __init__(self): super().__init__(); self.links=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      h=dict(attrs).get('href')
+                      if h:self.links.append(urljoin('https://o3debinaries.org/download/linux.html',h))
+          p=Links();p.feed(pathlib.Path('evidence/download-page.html').read_text())
+          links=list(dict.fromkeys(p.links))
+          pathlib.Path('evidence/links.txt').write_text('\n'.join(links))
+          debs=[u for u in links if urlparse(u).path.lower().endswith('.deb') and ('26.05' in u or '2605' in u)]
+          if not debs: raise SystemExit('Pinned 26.05 SDK link missing; inspect official links.')
+          deb=debs[0]
+          checks=[u for u in links if ('26.05' in u or '2605' in u) and 'sha256' in u.lower()]
+          if not checks: raise SystemExit('Official checksum missing.')
+          pathlib.Path('evidence/sdk-url.txt').write_text(deb)
+          pathlib.Path('evidence/checksum-url.txt').write_text(checks[0])
+          print(deb,checks[0])
+          PY
+      - name: Check disk budget and download verified SDK
+        run: |
+          set -euo pipefail
+          # Remove only unrelated preinstalled SDKs from the disposable runner.
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/share/powershell
+          df -h .
+          available=$(df -Pk . | awk 'NR==2 {print $4}')
+          if [ "$available" -lt 41943040 ]; then echo "Insufficient disk for official 40 GB minimum" | tee evidence/blocker.txt; exit 1; fi
+          curl -fL --retry 2 --max-time 1200 "$(cat evidence/sdk-url.txt)" -o sdk.deb
+          curl -fsSL --retry 2 "$(cat evidence/checksum-url.txt)" -o evidence/sdk.sha256
+          hash=$(grep -Eo '[a-fA-F0-9]{64}' evidence/sdk.sha256 | head -n1)
+          test -n "$hash"
+          printf '%s  sdk.deb\n' "$hash" | sha256sum -c -
+          dpkg-deb -I sdk.deb | tee evidence/package-info.txt
+          sudo apt-get install -y ./sdk.deb
+          rm sdk.deb
+          dpkg -L o3de > evidence/installed-files.txt
+      - name: Create native SDK project and inspect editor
+        run: |
+          set -euo pipefail
+          CLI=$(find /opt -type f -path '*/scripts/o3de.sh' -print -quit)
+          test -n "$CLI"
+          bash "$CLI" register --this-engine
+          bash "$CLI" create-project --project-path "$PWD/ArenaProbe" --project-name ArenaProbe
+          test -s ArenaProbe/project.json
+          cp ArenaProbe/project.json evidence/
+          EDITOR=$(find /opt -type f -name Editor -print -quit)
+          test -x "$EDITOR"
+          ldd "$EDITOR" | tee evidence/editor-dependencies.txt
+          ! grep -q 'not found' evidence/editor-dependencies.txt
+          echo "SDK installed and project created; no render verified" | tee evidence/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: o3de-preflight
+          path: evidence/
+          retention-days: 7
