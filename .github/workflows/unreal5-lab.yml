@@ -1,0 +1,31 @@
+name: Unreal 5 project and access preflight
+on:
+  push:
+    branches: [lab-unreal5]
+    paths: ['engine-labs/unreal5/**', '.github/workflows/unreal5-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/lab-unreal5' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate project descriptor and report actual host resources
+        run: |
+          mkdir -p evidence
+          python3 -m json.tool engine-labs/unreal5/ArenaProbe.uproject | tee evidence/project.json
+          { free -h; df -h; nproc; lspci || true; } | tee evidence/resources.txt
+      - name: Check official source visibility without credentials
+        run: |
+          code=$(curl -sS -o evidence/epic-access.json -w '%{http_code}' https://api.github.com/repos/EpicGames/UnrealEngine)
+          echo "Anonymous source visibility HTTP $code" | tee evidence/access.txt
+          echo "Engine not installed. Authorized Epic access and adequate hardware required; no render verified." | tee evidence/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unreal5-preflight
+          path: evidence/
+          retention-days: 7
