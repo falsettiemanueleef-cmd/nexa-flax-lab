@@ -20,7 +20,7 @@ jobs:
           mkdir -p evidence
           { free -h; df -h; nproc; uname -a; lspci || true; } | tee evidence/resources.txt
           sudo apt-get update -qq
-          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build openbox x11-utils ffmpeg dbus-x11 gdb libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0
+          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build openbox x11-utils ffmpeg dbus-x11 gdb libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-xinput0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-util1
           vulkaninfo --summary > evidence/vulkan.txt 2>&1 || true
       - name: Resolve official pinned SDK package and checksum
         run: |
@@ -115,7 +115,21 @@ jobs:
           mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
           project="$PWD/ArenaProbe"
           out="$PWD/evidence"
-          find /opt/O3DE -name libqxcb.so -exec ldd {} \; > evidence/qt-dependencies.txt
+          # Run 47256971615: GDB aborts in Qt init_platform, before Atom.
+          # Resolve the SDK's actual platform plugin and its matching Qt libraries.
+          find /opt/O3DE -name libqxcb.so -print > evidence/qt-plugin-paths.txt
+          plugin=$(head -n1 evidence/qt-plugin-paths.txt)
+          test -f "$plugin" || { echo "SDK xcb platform plugin missing" | tee evidence/blocker.txt; exit 1; }
+          export QT_QPA_PLATFORM_PLUGIN_PATH="$(dirname "$plugin")"
+          export QT_PLUGIN_PATH="$(dirname "$(dirname "$plugin")")"
+          export LD_LIBRARY_PATH="$(dirname "$O3DE_EDITOR"):${LD_LIBRARY_PATH:-}"
+          ldd "$plugin" | tee evidence/qt-dependencies.txt
+          if grep -q 'not found' evidence/qt-dependencies.txt; then
+            echo "Unresolved xcb plugin dependencies" | tee evidence/blocker.txt
+            exit 1
+          fi
+          export QT_LOGGING_RULES="qt.qpa.*=true"
+          export QT_FORCE_STDERR_LOGGING=1
           (cd "$(dirname "$O3DE_EDITOR")"; exec gdb -batch -ex "set pagination off" -ex run -ex "thread apply all bt 20" -ex "quit" --args "$O3DE_EDITOR" --project-path="$project" -rhi=vulkan) > "$out/editor-stdout.log" 2>&1 &
           ed=$!
           for i in $(seq 1 12); do
