@@ -1,0 +1,2 @@
+# Registro asset O3DE
+Nessun asset artistico importato nel laboratorio O3DE durante il recupero. Il modello provvisorio candidato è anymove:knight. L'handoff storico riporta CC0 e SHA256 5b9423de432bd50be3e8dde47c969043af3b7d654bb045d4e7820015f8fb1ff3. Alla fase di importazione recuperare la dichiarazione di licenza applicabile al file preciso, verificare digest e conservare attribuzione, provenienza e versione. Concept e logo privati restano nelle fonti private.

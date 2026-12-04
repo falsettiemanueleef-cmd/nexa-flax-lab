@@ -1,0 +1,44 @@
+Selected threads from editor-stdout.log. Addresses masked.
+Thread 26 (Thread <addr> (LWP 5702) "Graphic.t Queue"):
+#0  __pthread_kill_implementation (no_tid=0, signo=2, threadid=<optimized out>) at ./nptl/pthread_kill.c:44
+#1  __pthread_kill_internal (signo=2, threadid=<optimized out>) at ./nptl/pthread_kill.c:78
+#2  __GI___pthread_kill (threadid=<optimized out>, signo=signo@entry=2) at ./nptl/pthread_kill.c:89
+#3  <addr> in __GI_raise (sig=2) at ../sysdeps/posix/raise.c:26
+#4  <addr> in ?? () from libAzCore.so
+#5  <addr> in AZ::Debug::Trace::Break() () from libAzCore.so
+#6  <addr> in AZ::Debug::Trace::Assert(char const*, int, char const*, char const*, ...) () from libAzCore.so
+#7  <addr> in AZ::HphaSchemaBase<false>::HpAllocator::tree_free(void*) () from libAzCore.so
+#8  <addr> in AZ::HphaSchemaBase<false>::HpAllocator::deallocate(void*, unsigned long, unsigned long) () from libAzCore.so
+#9  <addr> in AZ::HphaSchemaBase<false>::deallocate(void*, unsigned long, unsigned long) () from libAzCore.so
+#10 <addr> in AZ::SystemAllocator::deallocate(void*, unsigned long, unsigned long) () from libAzCore.so
+#11 <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#12 <addr> in ?? () from /lib/x86_64-linux-gnu/libvulkan_lvp.so
+#13 <addr> in ?? () from /lib/x86_64-linux-gnu/libvulkan_lvp.so
+#14 <addr> in ?? () from /lib/x86_64-linux-gnu/libvulkan_lvp.so
+#15 <addr> in ?? () from /lib/x86_64-linux-gnu/libvulkan_lvp.so
+#16 <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#17 <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#18 <addr> in AZ::RHI::CommandQueue::ProcessQueue() () from libAtom_RHI.Public.so
+#19 <addr> in ?? () from libAtom_RHI.Public.so
+
+Thread 1 (Thread <addr> (LWP 5675) "Editor"):
+#0  <addr> in __futex_abstimed_wait_common64 (private=32767, cancel=true, abstime=<addr>, op=393, expected=0, futex_word=<addr>) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32767, abstime=<addr>, clockid=0, expected=0, futex_word=<addr>) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=<addr>, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=<addr>, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  <addr> in __pthread_cond_wait_common (abstime=<addr>, clockid=0, mutex=<addr>, cond=<addr>) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=<addr>, mutex=<addr>) at ./nptl/pthread_cond_wait.c:627
+#5  <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#6  <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#7  <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#8  <addr> in AZ::RHI::DeviceFence::WaitOnCpu() const () from libAtom_RHI.Public.so
+#9  <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#10 <addr> in ?? () from libAtom_RHI_Vulkan.Private.so
+#11 <addr> in ?? () from libAtom_RHI.Public.so
+#12 <addr> in AZ::RHI::DeviceResourcePool::InitResource(AZ::RHI::DeviceResource*, AZStd::function<AZ::RHI::ResultCode ()> const&) () from libAtom_RHI.Public.so
+#13 <addr> in AZ::RHI::DeviceImagePoolBase::InitImage(AZ::RHI::DeviceImage*, AZ::RHI::ImageDescriptor const&, AZStd::function<AZ::RHI::ResultCode ()>) () from libAtom_RHI.Public.so
+#14 <addr> in AZ::RHI::DeviceStreamingImagePool::InitImage(AZ::RHI::DeviceStreamingImageInitRequest const&) () from libAtom_RHI.Public.so
+#15 <addr> in ?? () from libAtom_RHI.Public.so
+#16 <addr> in AZ::RHI::ResourcePool::InitResource(AZ::RHI::Resource*, AZStd::function<AZ::RHI::ResultCode ()> const&) () from libAtom_RHI.Public.so
+#17 <addr> in AZ::RHI::ImagePoolBase::InitImage(AZ::RHI::Image*, AZ::RHI::ImageDescriptor const&, AZStd::function<AZ::RHI::ResultCode ()>) () from libAtom_RHI.Public.so
+#18 <addr> in AZ::RHI::StreamingImagePool::InitImage(AZ::RHI::StreamingImageInitRequest const&) () from libAtom_RHI.Public.so
+#19 <addr> in AZ::RPI::StreamingImage::Init(AZ::RPI::StreamingImageAsset&) () from libAtom_RPI.Public.so
