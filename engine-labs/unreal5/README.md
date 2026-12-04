@@ -1,0 +1,7 @@
+# Unreal Engine 5 isolated lab
+Branch lab-unreal5 only. Original public calibration assets only. No private concept art, no Epic source or binaries committed to this public repository.
+Target Android, Windows, iOS; consoles excluded. Budget zero. Gameplay Abilities System, Enhanced Input and Niagara enabled in a content-only project descriptor. This is a scaffold, not a playable project; map, skeletal import, ability definitions and camera not implemented.
+Official Epic source access via connector currently returns 404. Link an Epic account to GitHub and accept Epic invitation using official workflow: https://www.unrealengine.com/ue-on-github . Do not paste passwords or tokens into chat or public repository. Installed Linux build also requires Epic sign-in. No third-party redistributed engine binaries.
+When an authorized installed engine and adequate disk/RAM/GPU are available, create calibration scene using the same public CC0 knight and circular arena dimensions (18 m radius), compare PBR, animation, lighting, frame time. Mobile deferred renderer; Lumen disabled for baseline mobile test. PC high profile separately. Real 30 second capture only after runtime verification. Unreal version 5.9 chosen as documented version, not a claim of latest.
+Official docs: https://dev.epicgames.com/documentation/unreal-engine/linux-development-quickstart-for-unreal-engine
+License: https://www.unrealengine.com/license
