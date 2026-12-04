@@ -20,7 +20,7 @@ jobs:
           mkdir -p evidence
           { free -h; df -h; nproc; uname -a; lspci || true; } | tee evidence/resources.txt
           sudo apt-get update -qq
-          sudo apt-get install -y vulkan-tools mesa-vulkan-drivers xvfb xauth clang-18 ninja-build openbox x11-utils ffmpeg dbus-x11 gdb libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-xinput0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-util1
+          sudo apt-get install -y vulkan-tools vulkan-validationlayers mesa-vulkan-drivers xvfb xauth clang-18 ninja-build openbox x11-utils ffmpeg dbus-x11 gdb libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-xinput0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-util1
           vulkaninfo --summary > evidence/vulkan.txt 2>&1 || true
       - name: Resolve official pinned SDK package and checksum
         run: |
@@ -106,7 +106,18 @@ jobs:
           for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
           xdpyinfo > evidence/display.txt
           openbox > evidence/window-manager.log 2>&1 &
+          # Run 47265139302 reached Atom's DeviceFence::WaitOnCpu during image initialization.
+          # Check real Vulkan presentation and record full adapter features before another Atom attempt.
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$icd"
+          export VK_DRIVER_FILES="$icd"
           vulkaninfo --summary > evidence/vulkan-display.txt 2>&1
+          vulkaninfo > evidence/vulkan-features.txt 2>&1
+          if command -v vkcube >/dev/null; then
+            timeout 30s vkcube --c 60 > evidence/vkcube.log 2>&1 || { cat evidence/vkcube.log; echo 'Vulkan presentation probe failed' | tee evidence/blocker.txt; exit 1; }
+          else
+            echo 'vkcube unavailable' > evidence/vkcube.log
+          fi
           ffmpeg -nostdin -y -f x11grab -framerate 10 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p -movflags +faststart evidence/editor-probe.mp4 > evidence/capture.log 2>&1 &
           rec=$!
           # Run from the SDK binary directory, with an explicit project path and Qt diagnostics.
@@ -130,16 +141,17 @@ jobs:
           fi
           export QT_LOGGING_RULES="qt.qpa.*=true"
           export QT_FORCE_STDERR_LOGGING=1
-          (cd "$(dirname "$O3DE_EDITOR")"; exec gdb -batch -ex "set pagination off" -ex run -ex "thread apply all bt 20" -ex "quit" --args "$O3DE_EDITOR" --project-path="$project" -rhi=vulkan) > "$out/editor-stdout.log" 2>&1 &
+          # Use documented Atom RHI validation; preserve normal renderer output before considering GDB.
+          (cd "$(dirname "$O3DE_EDITOR")"; exec stdbuf -oL -eL "$O3DE_EDITOR" --project-path="$project" --rhi=vulkan --forceAdapter=llvmpipe --rhi-device-validation=verbose) > "$out/editor-stdout.log" 2>&1 &
           ed=$!
-          for i in $(seq 1 12); do
+          for i in $(seq 1 24); do
             sleep 10
-            if ! kill -0 "$ed" 2>/dev/null; then tail -150 evidence/editor-stdout.log; exit 1; fi
+            if ! kill -0 "$ed" 2>/dev/null; then grep -Ein 'error|fatal|assert|VUID|VK_ERROR|device lost' evidence/editor-stdout.log | tail -100 || true; tail -150 evidence/editor-stdout.log; exit 1; fi
             xwininfo -root -tree > evidence/windows.txt
           done
           tail -100 evidence/editor-stdout.log
           if grep -Eq "Program received signal|SIGABRT|SIGSEGV" evidence/editor-stdout.log; then exit 1; fi
-          echo "Editor process survived 120 seconds; inspect video and logs. Not a game demo." | tee evidence/render-probe.txt
+          echo "Editor process survived 240 seconds; inspect video and logs. Not a game demo." | tee evidence/render-probe.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
