@@ -4,6 +4,9 @@ on:
     branches: [lab-o3de]
     paths: ['.github/workflows/o3de-lab.yml']
   workflow_dispatch:
+concurrency:
+  group: o3de-lab-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -97,7 +100,7 @@ jobs:
             if [ -n "$rec" ]; then kill -INT "$rec" 2>/dev/null || true; wait "$rec" 2>/dev/null || true; fi
             if [ -n "$ed" ]; then kill "$ed" 2>/dev/null || true; fi
             kill "$xv" 2>/dev/null || true
-            find ArenaProbe -type f -iname "*.log" -exec cp --parents {} evidence/ \\; || true
+            find ArenaProbe -type f -iname "*.log" -exec cp --parents -t evidence/ {} + || true
           }
           trap cleanup EXIT
           for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 1; done
