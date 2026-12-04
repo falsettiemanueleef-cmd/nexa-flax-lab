@@ -69,7 +69,10 @@ jobs:
           test -n "$CLI"
           ENGINE="$(dirname "$(dirname "$CLI")")"
           test -f "$ENGINE/python/get_python.sh"
-          sudo bash "$ENGINE/python/get_python.sh" 2>&1 | tee evidence/python-setup.log
+          # Installed SDK lives only on this disposable runner. Configure Python as the same user who runs Editor.
+          sudo chown -R "$(id -u):$(id -g)" "$ENGINE"
+          mkdir -p "$HOME/.o3de"
+          bash "$ENGINE/python/get_python.sh" 2>&1 | tee evidence/python-setup.log
           bash "$ENGINE/python/python.sh" --version | tee evidence/python-version.txt
           bash "$CLI" register --this-engine
           bash "$CLI" create-project --project-path "$PWD/ArenaProbe" --project-name ArenaProbe
