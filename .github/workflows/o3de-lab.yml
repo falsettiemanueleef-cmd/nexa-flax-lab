@@ -87,7 +87,7 @@ jobs:
           ! grep -q 'not found' evidence/editor-dependencies.txt
           echo "SDK installed and project created; no render verified" | tee evidence/status.txt
           echo "O3DE_EDITOR=$EDITOR" >> "$GITHUB_ENV"
-      - name: Launch native editor with Vulkan and capture actual display
+      - name: Diagnose standalone GameLauncher with Vulkan
         shell: bash
         run: |
           set -euo pipefail
@@ -136,51 +136,32 @@ jobs:
           else
             echo 'vkcube unavailable' > evidence/vkcube.log
           fi
-          ffmpeg -nostdin -y -f x11grab -framerate 10 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p -movflags +faststart evidence/editor-probe.mp4 > evidence/capture.log 2>&1 &
-          rec=$!
-          # Run from the SDK binary directory, with an explicit project path and Qt diagnostics.
-          export QT_DEBUG_PLUGINS=1
+          # Hypothesis 1: isolate standalone launcher from Editor startup.
+          export VK_LOADER_DEBUG=all
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/o3de-runtime"
           mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
           project="$PWD/ArenaProbe"
           out="$PWD/evidence"
-          # Run 47256971615: GDB aborts in Qt init_platform, before Atom.
-          # Resolve the SDK's actual platform plugin and its matching Qt libraries.
-          find /opt/O3DE -name libqxcb.so -print > evidence/qt-plugin-paths.txt
-          plugin=$(head -n1 evidence/qt-plugin-paths.txt)
-          test -f "$plugin" || { echo "SDK xcb platform plugin missing" | tee evidence/blocker.txt; exit 1; }
-          export QT_QPA_PLATFORM_PLUGIN_PATH="$(dirname "$plugin")"
-          export QT_PLUGIN_PATH="$(dirname "$(dirname "$plugin")")"
-          export LD_LIBRARY_PATH="$(dirname "$O3DE_EDITOR"):${LD_LIBRARY_PATH:-}"
-          ldd "$plugin" | tee evidence/qt-dependencies.txt
-          if grep -q 'not found' evidence/qt-dependencies.txt; then
-            echo "Unresolved xcb plugin dependencies" | tee evidence/blocker.txt
-            exit 1
-          fi
-          export QT_LOGGING_RULES="qt.qpa.*=true"
-          export QT_FORCE_STDERR_LOGGING=1
-          # The script executes after editor startup. Survival alone is inconclusive.
-          export ARENA_EDITOR_MARKER="$out/editor-ticks.txt"
-          cat > "$RUNNER_TEMP/editor_probe.py" <<'PYPROBE'
-          from pathlib import Path
-          import os
-          import azlmbr.legacy.general as general
-          general.idle_enable(True)
-          general.idle_wait_frames(8)
-          Path(os.environ["ARENA_EDITOR_MARKER"]).write_text("Editor Python advanced eight idle frames.\n")
-          general.exit_no_prompt()
-          PYPROBE
-          cd "$(dirname "$O3DE_EDITOR")"
-          timeout -k 15s 300s gdb -q -nx -batch -return-child-result \
-            -ex 'set pagination off' -ex run -ex 'thread apply all bt 24' \
-            --args "$O3DE_EDITOR" --project-path="$project" --rhi=vulkan \
-            --rhi-device-validation=verbose --skipWelcomeScreenDialog --runpython "$RUNNER_TEMP/editor_probe.py" \
-            > "$out/editor-stdout.log" 2>&1 && status=0 || status=$?
+          ulimit -c unlimited || true
+          find /opt/O3DE -type f \\( -name O3DE.GameLauncher -o -name AssetProcessorBatch \\) -print | tee evidence/native-tools.txt
+          launcher=$(find /opt/O3DE -type f -name O3DE.GameLauncher -print -quit)
+          ap=$(find /opt/O3DE -type f -name AssetProcessorBatch -print -quit)
+          test -x "$launcher" && test -x "$ap"
+          ldd "$launcher" > evidence/launcher-dependencies.txt
+          ! grep -q 'not found' evidence/launcher-dependencies.txt
+          timeout -k 15s 600s "$ap" --project-path="$project" --platforms=pc > evidence/asset-processor.log 2>&1
+          ffmpeg -nostdin -y -f x11grab -framerate 10 -video_size 1280x720 -i "$DISPLAY.0" -t 90 -an -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p evidence/launcher-diagnostic.mp4 > evidence/capture.log 2>&1 &
+          rec=$!
+          cd "$(dirname "$launcher")"
+          timeout -s INT -k 20s 120s gdb -q -nx -batch -return-child-result \\
+            -ex 'set pagination off' -ex run -ex 'thread apply all bt 24' \\
+            --args "$launcher" --project-path="$project" --rhi=vulkan --rhi-device-validation=verbose \\
+            > "$out/launcher-stdout.log" 2>&1 && status=0 || status=$?
           cd "$GITHUB_WORKSPACE"
-          printf '%s\n' "$status" > evidence/editor-exit-code.txt
-          grep -Ei 'Using physical device|received signal|Trace::Assert|HpAllocator|DeviceFence|VUID-|VK_ERROR' evidence/editor-stdout.log | tail -60 || true
-          test "$status" = 0 && test -s "$ARENA_EDITOR_MARKER" || { echo 'Editor failed startup/idle gate' > evidence/blocker.txt; exit 1; }
-          cat "$ARENA_EDITOR_MARKER"
+          printf '%s\\n' "$status" > evidence/launcher-exit-code.txt
+          grep -Ei 'Using physical device|received signal|Trace::Assert|HpAllocator|DeviceFence|VUID-|VK_ERROR' evidence/launcher-stdout.log | tail -80 || true
+          echo 'Standalone diagnostic only; frame inspection required' > evidence/status.txt
+          test "$status" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
