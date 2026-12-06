@@ -9,3 +9,6 @@ Prima della prossima modifica leggere il ramo remoto e lo stato Actions. Confron
 
 ## 2026-12-06 — standalone hypothesis 1
 Commit 1130ef372c2057e1a069a66e6fb038a1d22e3991 replaces editor execution with SDK O3DE.GameLauncher and AssetProcessorBatch, retaining Mesa 24.0.5. Run #8 47400755040/job/145278227114 showed SIGINT, HpAllocator::tree_free and DeviceFence::WaitOnCpu; root cause unproven. New diagnostic is not yet validated. Inspect asset processor and launcher logs, verify actual frames, no duplicate run. Maximum three distinct hypotheses. Core dump collection and source feature comparison remain incomplete. No gameplay or Android claims.
+
+## 2026-12-06 19:14 UTC — diagnostic syntax repair
+Run 47608018404, job 145950992398: SDK/project succeeded; Mesa 24.0.5 reported; shell line 54 syntax error near unexpected token `(`, exit 2. Nine runs completed, none active before correction. Corrected doubled escapes in find grouping, GDB continuations and printf in workflow commit 6d9c172ff26348d503b164a124f14b1ed06ef804. Static Bash execution not available in this connector; next CI run must verify. This is a syntax repair, not evidence of Atom recovery. Check branch runs before any further push; no gameplay verified. Artifact 15969947735 from run 47608018404.
